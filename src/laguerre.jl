@@ -63,12 +63,14 @@ end
 # Growth from a dilute random state: the spheres are scaled by g < 1, relaxed, and grown by 1 %
 # in volume per step until g = 1 or the relaxation stalls (jammed). Returns the positions and
 # the last scale reached without overlap.
-function _grow!(rng, R::Vector{Float64}, L::NTuple{D,Float64}, per; tol, maxsweeps=2000) where {D}
+# axial = (axis, s): the spheres start at the fractions s[i] of the cell along the axis
+function _grow!(rng, R::Vector{Float64}, L::NTuple{D,Float64}, per; tol, maxsweeps=2000, axial=nothing) where {D}
     N = length(R)
     V = prod(L)
     η = sum(_ballvol(Val(D), x) for x in R) / V
     g = min(1.0, (0.2 / η)^(1 / D))
-    X = [ntuple(d -> per[d] ? rand(rng) * L[d] : g * R[i] + rand(rng) * (L[d] - 2g * R[i]), D) for i in 1:N]
+    X = [ntuple(d -> axial !== nothing && d == axial[1] ? clamp(axial[2][i] * L[d], g * R[i], L[d] - g * R[i]) :
+                     per[d] ? rand(rng) * L[d] : g * R[i] + rand(rng) * (L[d] - 2g * R[i]), D) for i in 1:N]
     best = (copy(X), 0.0)
     while true
         mo = _relax!(X, g .* R, L, per; tol, maxsweeps)

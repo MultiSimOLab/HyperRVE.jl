@@ -258,15 +258,17 @@ function _hole_window_edges!(adj, t, chosen, pts, rh, axis)
 end
 
 """
-    foam_phases(a; air = :air, closed = :closed) -> Vector{Phase{3}}
+    foam_phases(a; air = :air, closed = :closed, h = nothing, refine = nothing) -> Vector{Phase{3}}
 
 The phases of a foam opened by [`open_pores`](@ref) or [`perforate`](@ref): the fluid as the
 phase `air` and, when there are closed pores, these as the void phase `closed`, in this order
-(`RVE(f.cell, foam_phases(a); matrix = :aluminium)`).
+(`RVE(f.cell, foam_phases(a); matrix = :aluminium)`). `h` and `refine` go to the air phase
+(see [`Phase`](@ref)), e.g. `refine = f.wall` to resolve the windows and thin walls (mind the
+element count).
 """
-function foam_phases(a; air=:air, closed=:closed)
+function foam_phases(a; air=:air, closed=:closed, h=nothing, refine=nothing)
     isempty(a.fluid) && throw(ArgumentError("foam_phases: the fluid is empty (no network percolates)"))
-    ph = [Phase(air, a.fluid)]
+    ph = [Phase(air, a.fluid; h=h, refine=refine)]
     isempty(a.closed) || push!(ph, Phase(closed, a.closed; void=true))
     return ph
 end
