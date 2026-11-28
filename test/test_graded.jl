@@ -49,7 +49,35 @@ using HyperRVE, Test, Random
     @test_throws r"needs the cell" laguerre_foam(; n=20, diameter=gl, porosity=0.9)
     @test_throws r"graded porosity" laguerre_foam(cell; diameter=gl, porosity=graded(0.85, 0.93))
     @test_throws r"gradient_axis needs" laguerre_foam(cell; diameter=fine, porosity=0.9, gradient_axis=3)
-    @test_logs (:warn, r"twice the largest pore") match_mode = :any laguerre_foam(Cell((8.0, 8.0, 24.0); periodic=(true, true, false)); diameter=gl, porosity=0.9, rng=1)
+    @test_logs (:warn, r"own periodic image") match_mode = :any laguerre_foam(Cell((6.0, 6.0, 24.0); periodic=(true, true, false)); diameter=gl, porosity=0.9, rng=1)
+    @test_throws r"positive and finite along the axis" laguerre_foam(cell; diameter=graded(3.0, -1.0), porosity=0.9)
+    @test_throws r"cv = 0" graded(2.5, coarse)
+    @test_throws r"axis must be" pore_statistics(f; bins=2, axis=4)
+    @test_throws r"bins" pore_statistics(f; bins=true)
+    @test_throws r"NaN" gl(NaN)
+    # law only along the gradient axis; empty slices
+    @test all(b -> b.law === nothing, pore_statistics(f; bins=2, axis=1).bins)
+    sb = pore_statistics(f; bins=60).bins
+    @test any(b -> b.n == 0 && isnan(b.mean) && b.target === nothing, sb) && sum(b.n for b in sb) == st.n
+    # origin and units do not matter
+    k = 1e-3
+    ck = Cell(k .* cell.size; origin=(5.0, -3.0, 100.0), periodic=(true, true, false))
+    fk = laguerre_foam(ck; diameter=graded(k * 2.5, k * 5.0), porosity=0.9, rng=1)
+    f1 = laguerre_foam(cell; diameter=graded(2.5, 5.0), porosity=0.9, rng=1)
+    @test fk.diameters ≈ k .* f1.diameters rtol = 1e-9
+    @test [b.n for b in pore_statistics(fk; bins=4).bins] == [b.n for b in pore_statistics(f1; bins=4).bins]
+    @test pore_statistics(fk; bins=4).bins[1].range[1] ≈ 100.0
+    # decreasing gradient, a profile function and graded(f) with samplers
+    fd = laguerre_foam(cell; diameter=graded(coarse, fine; profile=s -> s^2), porosity=0.9, rng=3)
+    @test issorted([b.mean for b in pore_statistics(fd; bins=3).bins]; rev=true)
+    ff = laguerre_foam(cell; diameter=graded(s -> (rng -> 2.5 + 2.5s + 0.2 * rand(rng))), porosity=0.9, rng=4)
+    @test all(b -> b.law === nothing, pore_statistics(ff; bins=2).bins) && ff.gradient_axis == 3
+    # closed pores of a graded foam: periodic mesh, solid = 1 - porosity
+    cp = Cell((10.0, 10.0, 14.0); periodic=(true, true, false))
+    fp = laguerre_foam(cp; diameter=graded(2.5, 4.0), porosity=0.9, rng=1)
+    rp = generate(RVE(cp, Phase(:pores, pores(fp); void=true); matrix=:walls); h=1.5, retries=3)
+    @test all(x -> x.ok, rp.periodicity)
+    @test volume_fraction(rp, :walls) ≈ 0.1 rtol = 1e-3
     # windows, holes along the gradient and foam_phases with a refined air phase
     cs = Cell((10.0, 10.0, 16.0); periodic=(true, true, false))
     fs = laguerre_foam(cs; diameter=graded(truncated_lognormal(2.5; cv=0.2, min=1.5, max=4.0),

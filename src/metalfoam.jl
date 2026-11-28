@@ -89,7 +89,7 @@ struct Graded{F}
     desc::String
 end
 
-(g::Graded)(s::Real) = g.f(clamp(Float64(s), 0.0, 1.0))
+(g::Graded)(s::Real) = isnan(s) ? throw(ArgumentError("graded: s is NaN")) : g.f(clamp(Float64(s), 0.0, 1.0))
 Base.show(io::IO, g::Graded) = print(io, g.desc)
 
 """
@@ -107,20 +107,27 @@ function graded(a, b; profile=:linear)
     p = profile === :linear ? identity : profile isa Function ? profile :
         throw(ArgumentError("graded: profile must be :linear or a function s -> t in [0, 1]"))
     t(s) = (x = Float64(p(s)); 0 <= x <= 1 || throw(ArgumentError("graded: profile(s) must be in [0, 1], got $x at s = $s")); x)
+    foreach(t, range(0.0, 1.0; length=101))           # check the profile once
     if a isa Real && b isa Real
         A, B = Float64(a), Float64(b)
         return Graded(s -> A + (B - A) * t(s), "graded($A, $B)")
     elseif a isa TruncatedLogNormal && b isa TruncatedLogNormal
         lerp(x, y, u) = x + (y - x) * u
         # laws tabulated at 101 points along the axis (building a law solves for its μ)
-        table = [(u = t(s); truncated_lognormal(lerp(a.mean, b.mean, u); cv=lerp(a.cv, b.cv, u),
-                                                min=lerp(a.min, b.min, u), max=lerp(a.max, b.max, u)))
-                 for s in range(0.0, 1.0; length=101)]
+        law(s) = (u = t(s); try
+            truncated_lognormal(lerp(a.mean, b.mean, u); cv=lerp(a.cv, b.cv, u), min=lerp(a.min, b.min, u), max=lerp(a.max, b.max, u))
+        catch e
+            e isa ArgumentError || rethrow()
+            throw(ArgumentError("graded: the law interpolated at s = $s is not valid ($(e.msg))"))
+        end)
+        table = [law(s) for s in range(0.0, 1.0; length=101)]
         return Graded(s -> table[round(Int, 100s)+1], "graded($a, $b)")
     end
     throw(ArgumentError("graded: a and b must be two numbers or two truncated_lognormal laws"))
 end
 graded(f::Function) = Graded(f, "graded($f)")
+graded(::Real, ::TruncatedLogNormal; kwargs...) = throw(ArgumentError("graded: two numbers or two laws; for a fixed size at one end use truncated_lognormal(d; cv = 0, ...)"))
+graded(::TruncatedLogNormal, ::Real; kwargs...) = throw(ArgumentError("graded: two numbers or two laws; for a fixed size at one end use truncated_lognormal(d; cv = 0, ...)"))
 
 """
     Foam{D}
@@ -217,7 +224,7 @@ end
 
 """
     laguerre_foam(cell; diameter, porosity, wall = nothing, rounding = nothing,
-                  packing = 0.55, rng = Random.default_rng()) -> Foam
+                  packing = 0.55, gradient_axis = nothing, rng = Random.default_rng()) -> Foam
     laguerre_foam(; n, diameter, porosity, ...)                       # cubic cell for n pores
 
 Closed-cell foam (e.g. a metal foam) whose pores follow a size distribution. `diameter` is the
@@ -242,8 +249,14 @@ it lies, and the packing starts every pore there. The wall is uniform, so the po
 exact over the cell and grows with the pore size along the axis (as in Alporas, whose walls are
 about as thick everywhere). The faces normal to the axis are closed skins (half a wall); to have
 cut pores there, make the foam longer and mesh a sub-cell. `pore_statistics(f; bins)` gives the
-sizes along the axis. Keep the side of the cell above twice the largest pore, and the ratio of
-the sizes at both ends moderate (the number of pores at the fine end grows as its cube).
+sizes along the axis. The diameter is drawn where a pore starts and the packing moves it a
+little, so the sizes along the axis are slightly mixed. A warning is given when the cell is so
+narrow across the axis that a pore touches its own periodic image; keep the ratio of the sizes
+at both ends moderate (the number of pores at the fine end grows as its cube). For a fixed size
+at one end and a distribution at the other, use a law with `cv = 0`. Rounded graded foams: on
+rare geometries Gmsh 4.15 crashes (aborts the Julia process) while copying the mesh of a
+periodic face; translating the pores across the gradient before meshing (or another `rng`)
+avoids it.
 """
 function laguerre_foam(cell::Cell{D}; diameter, porosity, wall=nothing, rounding=nothing,
                        packing::Real=0.55, gradient_axis=nothing, rng=Random.default_rng()) where {D}
@@ -255,12 +268,17 @@ function laguerre_foam(cell::Cell{D}; diameter, porosity, wall=nothing, rounding
     V = prod(cell.size)
     if diameter isa Graded
         ax = _gradient_axis(cell, gradient_axis)
-        d, s = _draw_graded(Val(D), r, diameter, Float64(porosity), V)
-        for k in 1:D
-            k != ax && cell.size[k] < 2maximum(d) &&
-                @warn @sprintf("laguerre_foam: the cell side %.4g along direction %d is below twice the largest pore (%.4g); a pore may touch its own periodic image", cell.size[k], k, maximum(d))
+        for x in range(0.0, 1.0; length=101)
+            v = diameter(x)
+            v isa Real && !(v > 0 && isfinite(v)) &&
+                throw(ArgumentError("laguerre_foam: the graded diameter must be positive and finite along the axis, got $v at s = $x"))
         end
-        return _laguerre_foam(cell, d, Float64(porosity), wall, rounding, Float64(packing), r; axial=(ax, s), law=diameter)
+        d, s = _draw_graded(Val(D), r, diameter, Float64(porosity), V)
+        f = _laguerre_foam(cell, d, Float64(porosity), wall, rounding, Float64(packing), r; axial=(ax, s), law=diameter)
+        t = f.tessellation
+        self = count(i -> any(((j, _),) -> j == i, t.neighbours[i]), eachindex(t.loops))
+        self > 0 && @warn "laguerre_foam: $self pores touch their own periodic image (the cell is too narrow for the largest pores); widen the cell across the gradient"
+        return f
     end
     gradient_axis === nothing || throw(ArgumentError("laguerre_foam: gradient_axis needs diameter = graded(...)"))
     d = _draw_diameters(Val(D), r, diameter, porosity * V)
@@ -370,8 +388,9 @@ percent below the targets for the smallest pores; with few pores the drawn diame
 slices of equal length, each pore in the slice of its centroid: `range` (coordinates along the
 axis), `n`, `mean`, `min`, `max`, `std`, `porosity` (pores over their grains), `target` (mean,
 min and max of the requested diameters times `scale`) and, for a graded foam, `law` (mean, min
-and max of the law at the middle of the slice; `nothing` if the law is a function of other
-samplers). With fewer than about 10 pores in a slice its numbers say little.
+and max of the requested law at the middle of the slice, without `scale`; `nothing` along
+another axis or for a law given as a function of other samplers). A slice holds more of its
+smaller pores, so its target mean is a few percent below the law at its middle. With fewer than about 10 pores in a slice its numbers say little.
 """
 function pore_statistics(f::Foam{D}; bins=nothing, axis=f.gradient_axis) where {D}
     t = f.tessellation
@@ -399,9 +418,9 @@ _law_summary(_) = nothing
 
 function _bin_statistics(f::Foam{D}, pv, keep, deq, bins, axis) where {D}
     bins === nothing && return NamedTuple[]
-    bins isa Integer && bins >= 1 || throw(ArgumentError("pore_statistics: bins must be a positive integer"))
-    axis isa Integer && 1 <= axis <= D ||
-        throw(ArgumentError("pore_statistics: give axis (1:$D) for the bins of a foam that is not graded"))
+    bins isa Integer && !(bins isa Bool) && bins >= 1 || throw(ArgumentError("pore_statistics: bins must be a positive integer"))
+    axis == 0 && f.gradient_axis == 0 && throw(ArgumentError("pore_statistics: give axis (1:$D) for the bins of a foam that is not graded"))
+    axis isa Integer && 1 <= axis <= D || throw(ArgumentError("pore_statistics: axis must be in 1:$D"))
     t = f.tessellation
     L = f.cell.size[axis]
     gv = grain_volumes(t)
@@ -423,7 +442,7 @@ function _bin_statistics(f::Foam{D}, pv, keep, deq, bins, axis) where {D}
                     std=n < 2 ? NaN : sqrt(sum(abs2, dk .- mk) / (n - 1)),
                     porosity=isempty(A) ? NaN : sum(pv[A]) / sum(gv[A]),
                     target=n == 0 ? nothing : (mean=sum(tg) / n, min=minimum(tg), max=maximum(tg)),
-                    law=f.law === nothing ? nothing : _law_summary(f.law((k - 0.5) / bins))))
+                    law=(f.law === nothing || axis != f.gradient_axis) ? nothing : _law_summary(f.law((k - 0.5) / bins))))
     end
     return out
 end
