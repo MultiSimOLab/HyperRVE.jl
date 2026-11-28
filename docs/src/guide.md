@@ -383,6 +383,29 @@ and, if there are closed pores, the void phase after it. The fluid alone of hole
 may fail to mesh (a Gmsh boundary error, also with `open_pores`): a smaller `h`,
 `MeshOptions(surface_algorithm = :meshadapt)` or the solid with it usually meshes.
 
+### Graded foams
+
+`diameter = graded(a, b)` makes the pore size vary along the axis along which the cell is free
+(`gradient_axis` when there are several): `a` at the minimum face, `b` at the maximum, two
+numbers or two `truncated_lognormal` laws (mean, cv, min and max interpolated), and
+`profile = :linear` or a function `s -> t`:
+
+```julia
+cell = Cell((12.0, 12.0, 24.0); periodic = (true, true, false))
+f = laguerre_foam(cell; diameter = graded(fine, coarse), porosity = 0.9, rng = 1)
+pore_statistics(f; bins = 4).bins       # n, mean, min, max, porosity and the law in each slice
+```
+
+The wall is uniform: the porosity is exact over the cell and grows with the pore size along the
+axis. The faces normal to the axis are closed skins; for cut pores there, make the foam longer
+and mesh a sub-cell (the pores outside it are ignored, each with a warning). With rounded pores
+Gmsh 4.15 may, on rare geometries, crash the Julia process while copying the mesh of a periodic
+face; translating the pores across the gradient (e.g. `Translate(p, (0.15, 0.35, 0.0))` for
+each pore) or another `rng` avoids it. `open_pores` and `perforate` work on graded foams (holes along the
+gradient run between the free faces), and `foam_phases(a; h, refine)` refines the air phase.
+Graded absorbers are often modelled as stacked homogeneous layers (transfer matrix): one
+homogeneous periodic RVE per layer gives their properties.
+
 ## Void phases and foams
 
 `Phase(name, items; void = true)` makes empty space: what it covers is removed from the mesh
