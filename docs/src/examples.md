@@ -33,5 +33,6 @@ mesh next to the script.
 | `26_perforated_foam.jl` | perforated metal foam: straight holes through a closed-cell foam, with and without windows |
 | `27_graded_foam.jl` | graded metal foam: pore size growing along the free axis, statistics by slice, windows |
 | `28_graded_porosity.jl` | graded porosity with a wall per pore and graded windows |
+| `29_elongated_pores.jl` | elongated pores with uniform walls, alone and graded with windows |
 
 Run them with `julia --project=. examples/01_bcc_spheres.jl` from the repository root.

@@ -410,6 +410,12 @@ pore (`f.walls`; `pore_statistics` gives its range). `wall = graded(a, b)` inste
 uniform wall and solves the rounding. In `open_pores` (and the `windows` of `perforate`),
 `open_fraction = graded(a, b)` and `window = graded(a, b)` vary along the gradient axis
 (`axis = k` for a homogeneous foam); `report.window_centres` gives where the windows are.
+`elongation = (1, 1, 1.5)` stretches the pores along z (only the ratios matter: `diameter`
+stays the equivalent diameter and the porosity is unchanged), as in foams stretched along the
+foaming direction. The tessellation is built in a correspondingly shortened cell and mapped
+onto the cell before the walls are made, so the walls stay uniform; polyhedral pores only.
+`pore_statistics` gives the mean `extents` of the pores along each axis and the measured
+`elongation`.
 Graded absorbers are often modelled as stacked homogeneous layers (transfer matrix): one
 homogeneous periodic RVE per layer gives their properties.
 
