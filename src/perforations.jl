@@ -77,8 +77,8 @@ function perforate(f::Foam{3}; diameter::Real, spacing=nothing, axis::Integer=3,
     chosen = []
     if windows !== nothing
         kw = _window_options(f, windows)
-        _check_windows("perforate", kw.open_fraction, kw.window, kw.min_window, kw.select)
-        _, _, chosen = _choose_windows(f, g, kw.open_fraction, kw.window, kw.min_window, kw.select, r, "perforate")
+        _check_windows("perforate", kw.open_fraction, kw.window, kw.min_window, kw.select, kw.axis)
+        _, _, chosen = _choose_windows(f, g, kw.open_fraction, kw.window, kw.min_window, kw.select, r, "perforate"; axis=kw.axis)
         _window_edges!(adj, chosen)
         _hole_window_edges!(adj, t, chosen, pts, rh, axis)
     end
@@ -88,7 +88,7 @@ function perforate(f::Foam{3}; diameter::Real, spacing=nothing, axis::Integer=3,
     length(hc) > 1 &&
         @warn "perforate: the holes make $(length(hc)) separate fluid networks; open windows (windows = (open_fraction = ...,)) to connect them"
     fluidperc = ntuple(d -> per[d] && any(c -> perc[c][d], hc), 3)
-    wins, wd, wl, _ = _window_cylinders(t, chosen, keep)
+    wins, wd, wl, _, wc = _window_cylinders(t, chosen, keep)
     fluid, closed = _split_pores(g.items, keep)
     append!(fluid, wins)
     holes = [Fibre(t.cell.origin .+ p, e, rh) for p in pts]
@@ -99,7 +99,7 @@ function perforate(f::Foam{3}; diameter::Real, spacing=nothing, axis::Integer=3,
               grazed_pores=count(grazed .& .!crossed), networks=length(hc), percolates=fluidperc,
               open_pores=count(keep), closed_pores=count(g.alive) - count(keep),
               open_porosity=sum(g.pv[keep]; init=0.0) / V, porosity=sum(g.pv) / V,
-              windows=length(wins), window_diameters=wd, window_lengths=wl)
+              windows=length(wins), window_diameters=wd, window_lengths=wl, window_centres=wc)
     return (fluid=fluid, closed=closed, holes=holes, windows=wins, report=report)
 end
 
@@ -164,9 +164,9 @@ end
 
 function _window_options(f, windows)
     windows isa NamedTuple || throw(ArgumentError("perforate: windows must be nothing or a named tuple of open_pores keywords"))
-    bad = setdiff(keys(windows), (:open_fraction, :window, :min_window, :select))
-    isempty(bad) || throw(ArgumentError("perforate: unknown windows keywords $(Tuple(bad)) (open_fraction, window, min_window, select)"))
-    return merge((open_fraction=0.3, window=0.4, min_window=2 * f.wall, select=:uniform), windows)
+    bad = setdiff(keys(windows), (:open_fraction, :window, :min_window, :select, :axis))
+    isempty(bad) || throw(ArgumentError("perforate: unknown windows keywords $(Tuple(bad)) (open_fraction, window, min_window, select, axis)"))
+    return merge((open_fraction=0.3, window=0.4, min_window=2 * f.wall, select=:uniform, axis=f.gradient_axis), windows)
 end
 
 # lattice shifts to try: -1, 0, 1 along the periodic directions

@@ -47,7 +47,7 @@ using HyperRVE, Test, Random
     @test_throws r"give gradient_axis" laguerre_foam(c2; diameter=gl, porosity=0.9)
     @test_throws r"must not be periodic" laguerre_foam(cell; diameter=gl, porosity=0.9, gradient_axis=1)
     @test_throws r"needs the cell" laguerre_foam(; n=20, diameter=gl, porosity=0.9)
-    @test_throws r"graded porosity" laguerre_foam(cell; diameter=gl, porosity=graded(0.85, 0.93))
+    @test_throws r"graded porosity needs" laguerre_foam(cell; diameter=gl, porosity=graded(0.85, 0.93), walls=:uniform)
     @test_throws r"gradient_axis needs" laguerre_foam(cell; diameter=fine, porosity=0.9, gradient_axis=3)
     @test_logs (:warn, r"own periodic image") match_mode = :any laguerre_foam(Cell((6.0, 6.0, 24.0); periodic=(true, true, false)); diameter=gl, porosity=0.9, rng=1)
     @test_throws r"positive and finite along the axis" laguerre_foam(cell; diameter=graded(3.0, -1.0), porosity=0.9)
