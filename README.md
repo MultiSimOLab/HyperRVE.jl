@@ -29,7 +29,7 @@ can be read directly with GridapGmsh.
 <td align="center"><img src="docs/imgs/gallery/kelvin.png" width="150"><br>Kelvin open foam (2×2×2)</td>
 <td align="center"><img src="docs/imgs/gallery/closed_foam.png" width="150"><br>closed-cell foam (cut open)</td>
 <td align="center"><img src="docs/imgs/gallery/rounded_foam.png" width="150"><br>rounded closed-cell foam (cut)</td>
-<td align="center"><img src="docs/imgs/gallery/graded_foam.png" width="150"><br>graded metal foam (pore size along z, cut)</td>
+<td align="center"><img src="docs/imgs/gallery/graded_foam.png" width="150"><br>graded metal foam, elongated pores (cut)</td>
 </tr>
 <tr>
 <td align="center"><img src="docs/imgs/gallery/polycrystal.png" width="150"><br>Voronoi polycrystal</td>
