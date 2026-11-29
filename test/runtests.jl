@@ -33,6 +33,7 @@ include("helpers.jl")
     @testset "Perforated foams" begin include("test_perforations.jl") end
     @testset "Graded foams" begin include("test_graded.jl") end
     @testset "Graded walls and windows" begin include("test_graded_walls.jl") end
+    @testset "Elongated pores" begin include("test_elongated.jl") end
     @testset "Plate lattices" begin include("test_plates.jl") end
     @testset "Hollow struts" begin include("test_hollow.jl") end
     @testset "TPMS kernel" begin include("test_tpms.jl") end

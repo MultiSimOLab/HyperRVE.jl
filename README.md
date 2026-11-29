@@ -29,7 +29,7 @@ can be read directly with GridapGmsh.
 <td align="center"><img src="docs/imgs/gallery/kelvin.png" width="150"><br>Kelvin open foam (2×2×2)</td>
 <td align="center"><img src="docs/imgs/gallery/closed_foam.png" width="150"><br>closed-cell foam (cut open)</td>
 <td align="center"><img src="docs/imgs/gallery/rounded_foam.png" width="150"><br>rounded closed-cell foam (cut)</td>
-<td align="center"><img src="docs/imgs/gallery/graded_foam.png" width="150"><br>graded metal foam (pore size along z, cut)</td>
+<td align="center"><img src="docs/imgs/gallery/graded_foam.png" width="150"><br>graded metal foam, elongated pores (cut)</td>
 </tr>
 <tr>
 <td align="center"><img src="docs/imgs/gallery/polycrystal.png" width="150"><br>Voronoi polycrystal</td>
@@ -77,6 +77,7 @@ pores(laguerre_foam(; n = 30, diameter = truncated_lognormal(4.0; min = 2, max =
 open_pores(laguerre_foam(; n = 16, diameter = 4.0, porosity = 0.9)).fluid             # windows and air phase (acoustics)
 perforate(laguerre_foam(; n = 16, diameter = 4.0, porosity = 0.9); diameter = 1.5).fluid  # drilled holes (acoustics)
 laguerre_foam(Cell((12, 12, 24); periodic = (true, true, false)); diameter = graded(2.5, 5.0), porosity = 0.9)  # graded foam
+laguerre_foam(Cell((10, 10, 16)); diameter = 3.0, porosity = 0.9, elongation = (1, 1, 1.6))  # elongated pores
 foam_struts(voronoi(cell; seeds = [(0, 0, 0), (0.5, 0.5, 0.5)]); radius = 0.035)       # Kelvin foam
 grain_phases(laguerre(cell; spheres = dense_spheres(cell; radius = 0.08, fraction = 0.55, rng = 1)))  # Laguerre
 random_spheres(cell; radius = 0.1, fraction = 0.2, rng = 3)                            # random packing
