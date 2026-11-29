@@ -403,6 +403,13 @@ Gmsh 4.15 may, on rare geometries, crash the Julia process while copying the mes
 face; translating the pores across the gradient (e.g. `Translate(p, (0.15, 0.35, 0.0))` for
 each pore) or another `rng` avoids it. `open_pores` and `perforate` work on graded foams (holes along the
 gradient run between the free faces), and `foam_phases(a; h, refine)` refines the air phase.
+`porosity = graded(a, b)` grades the porosity too: each pore then gets the wall that makes its
+volume exactly the requested one (`walls = :local`, also usable with a uniform porosity), so
+the diameters and the porosity of every slice are exact while the wall varies from pore to
+pore (`f.walls`; `pore_statistics` gives its range). `wall = graded(a, b)` instead grades a
+uniform wall and solves the rounding. In `open_pores` (and the `windows` of `perforate`),
+`open_fraction = graded(a, b)` and `window = graded(a, b)` vary along the gradient axis
+(`axis = k` for a homogeneous foam); `report.window_centres` gives where the windows are.
 Graded absorbers are often modelled as stacked homogeneous layers (transfer matrix): one
 homogeneous periodic RVE per layer gives their properties.
 

@@ -177,7 +177,7 @@ end
 
 # pore volume inside the cell of grain i with wall w and rounding r (0: polyhedral)
 function _pore_volume(t::Tessellation{D}, i, w, r) where {D}
-    P = _shrunk(t, i, w / 2)
+    P = _shrunk(t, i, _wall(w, i) / 2)
     P === nothing && return 0.0
     r == 0 && return sum(_poly_volume, _cell_pieces(t, P); init=0.0)
     c, R = _pore_ball(P, r, t.cell.size)
@@ -197,7 +197,7 @@ function _pore_data(t::Tessellation{D}, w) where {D}
     L = t.cell.size
     out = []
     for i in eachindex(t.loops)
-        P = _shrunk(t, i, w / 2)
+        P = _shrunk(t, i, _wall(w, i) / 2)
         P === nothing && continue
         planes, c = _body_planes(P)
         r0 = D == 3 ? (3 * _poly_volume(P) / 4π)^(1 / 3) : sqrt(_poly_volume(P) / π)
@@ -246,7 +246,7 @@ end
     pore_rounding(t, density; wall) -> rounding
 
 Rounding of the closed-cell foam [`pores`](@ref)`(t; wall, rounding)` with the given relative
-density (volume fraction of the walls) and wall thickness: the pores get rounder (thicker
+density (volume fraction of the walls) and wall thickness (a number or one per grain): the pores get rounder (thicker
 nodes and edges) until the solid reaches `density`. Throws an error when the density is out of
 reach: below the polyhedral foam with that wall (`rounding = 0`, reduce `wall`) or above
 `rounding = 1` (increase `wall`).
@@ -258,16 +258,15 @@ exact value.
 """
 function pore_rounding(t::Tessellation{D}, density::Real; wall) where {D}
     0 < density < 1 || throw(ArgumentError("pore_rounding: density must be in (0, 1)"))
-    w = Float64(wall)
-    w >= 0 || throw(ArgumentError("pore_rounding: wall must be >= 0"))
+    w = _walls_arg(t, wall, "pore_rounding")
     V = prod(t.cell.size)
     data = _pore_data(t, w)
     ρ(r) = _cached_density(data, r, V)
     ρ0, ρ1 = _foam_density(t, w, 0.0), ρ(1.0)
-    density < ρ0 && throw(ArgumentError(@sprintf("pore_rounding: the density %.4g is below the polyhedral foam with wall = %.4g (%.4g); reduce wall",
-                                                 density, w, ρ0)))
-    density > ρ1 && throw(ArgumentError(@sprintf("pore_rounding: the density %.4g is above the fully rounded foam (rounding = 1) with wall = %.4g (%.4g); increase wall",
-                                                 density, w, ρ1)))
+    density < ρ0 && throw(ArgumentError(@sprintf("pore_rounding: the density %.4g is below the polyhedral foam with wall = %s (%.4g); reduce wall",
+                                                 density, _wdesc(w), ρ0)))
+    density > ρ1 && throw(ArgumentError(@sprintf("pore_rounding: the density %.4g is above the fully rounded foam (rounding = 1) with wall = %s (%.4g); increase wall",
+                                                 density, _wdesc(w), ρ1)))
     lo, hi = 1e-3, 1.0
     ρlo, ρhi = ρ(lo), ρ1
     for _ in 1:40

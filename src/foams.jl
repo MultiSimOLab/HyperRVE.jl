@@ -161,7 +161,9 @@ end
                                     with rounding a Vector{Geometry} (Intersect, Polyhedron, ball)
 
 The grains shrunk by `wall / 2` on every face: the pores of a closed-cell foam whose walls
-(the rest of the cell) have thickness `wall`. Grains that vanish are skipped with a warning.
+(the rest of the cell) have thickness `wall`. `wall` may also be a vector, one per grain (the
+wall between two grains is then the mean of theirs). Grains that vanish are skipped with a
+warning.
 
 `rounding` in `[0, 1]` rounds the pores: each one is intersected with a ball centred at its
 centroid, of radius its equivalent radius divided by `rounding`. `0` keeps the polyhedra;
@@ -177,16 +179,32 @@ relative density. To refine the pore surfaces, make the walls an explicit phase:
 with `matrix = nothing`. At free faces of the cell the wall is `wall / 2` thick.
 """
 function pores(t::Tessellation{D}; wall, rounding=0) where {D}
-    w = Float64(wall)
-    w >= 0 || throw(ArgumentError("pores: wall must be >= 0"))
+    w = _walls_arg(t, wall, "pores")
     r = _check_rounding(rounding, "pores")
     items, lost = r > 0 ? _rounded_pores(t, w, r) : _polyhedral_pores(t, w)
-    lost > 0 && @warn "pores: $lost grains vanish with wall = $w"
+    lost > 0 && @warn "pores: $lost grains vanish with wall = $(_wdesc(w))"
     out = r > 0 ? Geometry{D}[] : (D == 3 ? Polyhedron[] : Polygon[])
     for g in items
         append!(out, g)
     end
     return out
+end
+
+# a wall (number) or one wall per grain (vector)
+_wall(w::Real, i) = w
+_wall(w::AbstractVector, i) = w[i]
+_wdesc(w::Real) = string(w)
+_wdesc(w::AbstractVector) = @sprintf("%.4g–%.4g (one per grain)", minimum(w), maximum(w))
+
+function _walls_arg(t, wall, what)
+    if wall isa AbstractVector
+        length(wall) == length(t.loops) || throw(ArgumentError("$what: give one wall per grain ($(length(t.loops))), got $(length(wall))"))
+        w = collect(Float64, wall)
+        all(x -> x >= 0 && isfinite(x), w) || throw(ArgumentError("$what: the walls must be finite and >= 0"))
+        return w
+    end
+    wall isa Real && wall >= 0 && isfinite(wall) || throw(ArgumentError("$what: wall must be >= 0"))
+    return Float64(wall)
 end
 
 # the pores of every grain (empty for grains that vanish), and the number lost
@@ -195,7 +213,7 @@ function _polyhedral_pores(t::Tessellation{D}, w) where {D}
     lost = 0
     V = prod(t.cell.size)
     for i in eachindex(t.loops)
-        P = _shrunk(t, i, w / 2)
+        P = _shrunk(t, i, _wall(w, i) / 2)
         if P === nothing || _poly_volume(P) <= 1e-9 * V
             lost += 1                   # vanished (or too small to be a valid body)
             continue
@@ -253,7 +271,7 @@ function _rounded_pores(t::Tessellation{D}, w, r) where {D}
     L = t.cell.size
     V = prod(L)
     for i in eachindex(t.loops)
-        P = _shrunk(t, i, w / 2)
+        P = _shrunk(t, i, _wall(w, i) / 2)
         if P === nothing || _poly_volume(P) <= 1e-9 * V
             lost += 1
             continue
