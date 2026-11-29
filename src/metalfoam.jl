@@ -137,7 +137,8 @@ Closed-cell foam made by [`laguerre_foam`](@ref): `cell`, `tessellation`, `poros
 requested diameters so that the pores fill the porosity of the cell. [`pores`](@ref)`(f)` gives the
 pores and [`pore_statistics`](@ref)`(f)` the measured sizes. A graded foam also keeps its
 `gradient_axis` (0 if homogeneous), the graded diameter `law` and `porosity_law`; `walls`
-holds the wall of every grain (`wall` is their mean).
+holds the wall of every grain (`wall` is their mean). With a graded porosity, `porosity` is the
+total pore volume over the cell.
 """
 struct Foam{D}
     cell::Cell{D}
@@ -266,11 +267,12 @@ Walls of graded foams:
 - `walls = :uniform` (the default with a number as `porosity`): one wall everywhere, as above;
   `wall = graded(a, b)` sets it along the axis (at the centroid of each grain) and the rounding
   is solved for the porosity.
-- `walls = :local` (the default with `porosity = graded(a, b)`): each pore gets the wall that
-  makes its volume exactly the requested one, so the diameters and the porosity along the axis
-  are exact; the wall then varies from pore to pore (a few tens of percent, set by the shape of
-  each grain). `rounding = r` is accepted up to the largest rounding that every grain can take
-  (given in the error).
+- `walls = :local` (the default with `porosity = graded(a, b)`; also for homogeneous foams,
+  periodic or not): each pore gets the wall that makes its volume exactly the requested one
+  (to about 1e-3 with rounding), so the diameters and the porosity along the axis are exact;
+  the wall then varies from pore to pore (a few tens of percent, set by the shape of each
+  grain; a warning when the thinnest is below a third of the mean). `rounding = r` is accepted
+  up to the largest rounding that every grain can take (given in the error).
 
 Rounded graded foams: on
 rare geometries Gmsh 4.15 crashes (aborts the Julia process) while copying the mesh of a
@@ -296,7 +298,11 @@ function laguerre_foam(cell::Cell{D}; diameter, porosity, wall=nothing, rounding
         throw(ArgumentError("laguerre_foam: with walls = :local the wall of every pore is solved; give rounding or nothing"))
     r = _rng(rng)
     V = prod(cell.size)
-    if diameter isa Graded || porosity isa Graded || wall isa Graded || wm === :local
+    if wall isa Graded
+        all(x -> (v = wall(x); v isa Real && v > 0 && isfinite(v)), grid) ||
+            throw(ArgumentError("laguerre_foam: the graded wall must be positive along the axis"))
+    end
+    if diameter isa Graded || porosity isa Graded || wall isa Graded
         diameter isa AbstractVector && throw(ArgumentError("laguerre_foam: a graded foam draws its diameters; give a number, a law or graded(...)"))
         ax = _gradient_axis(cell, gradient_axis)
         dlaw = diameter isa Graded ? diameter : Graded(_ -> diameter, string(diameter))
@@ -315,9 +321,9 @@ function laguerre_foam(cell::Cell{D}; diameter, porosity, wall=nothing, rounding
         self > 0 && @warn "laguerre_foam: $self pores touch their own periodic image (the cell is too narrow for the largest pores); widen the cell across the gradient"
         return f
     end
-    gradient_axis === nothing || throw(ArgumentError("laguerre_foam: gradient_axis needs a graded foam (diameter, porosity or wall = graded(...), or walls = :local)"))
+    gradient_axis === nothing || throw(ArgumentError("laguerre_foam: gradient_axis needs a graded foam (diameter, porosity or wall = graded(...))"))
     d = _draw_diameters(Val(D), r, diameter, porosity * V)
-    return _laguerre_foam(cell, d, Float64(porosity), wall, rounding, Float64(packing), r)
+    return _laguerre_foam(cell, d, Float64(porosity), wall, rounding, Float64(packing), r; wm)
 end
 
 # the fraction of the cell filled when each pore was drawn (as in _draw_graded)
@@ -331,8 +337,13 @@ function _fill_positions(::Val{D}, d, φf, V) where {D}
     return out
 end
 
-function laguerre_foam(; n::Integer, diameter, porosity::Real, wall=nothing, rounding=nothing,
+function laguerre_foam(; n::Integer, diameter, porosity, wall=nothing, rounding=nothing, walls=nothing,
                        packing::Real=0.55, rng=Random.default_rng())
+    (porosity isa Graded || wall isa Graded) &&
+        throw(ArgumentError("laguerre_foam: a graded foam needs the cell (laguerre_foam(cell; ...))"))
+    porosity isa Real || throw(ArgumentError("laguerre_foam: porosity must be in (0, 1)"))
+    walls === nothing || walls === :uniform ||
+        throw(ArgumentError("laguerre_foam: walls = :local needs the cell (laguerre_foam(cell; ...))"))
     n >= 2 || throw(ArgumentError("laguerre_foam: n must be at least 2"))
     0 < porosity < 1 || throw(ArgumentError("laguerre_foam: porosity must be in (0, 1)"))
     0 < packing < 0.62 || throw(ArgumentError("laguerre_foam: packing must be in (0, 0.62)"))
@@ -403,7 +414,10 @@ function _laguerre_foam(cell::Cell{D}, d, φ, wall, rounding, packing, rng; axia
     if wm === :local
         ro = rounding === nothing ? 0.0 : _check_rounding(rounding, "laguerre_foam")
         wl = _local_walls(t, pv .* scale^D, ro)
-        return Foam{D}(cell, t, φ, sum(wl) / N, ro, target, scale, axial[1], law, wl, porosity_law)
+        wmean = sum(wl) / N
+        minimum(wl) < wmean / 3 &&
+            @warn @sprintf("laguerre_foam: the thinnest wall (%.3g) is below a third of the mean (%.3g); mind the mesh there (lower rounding, or refine)", minimum(wl), wmean)
+        return Foam{D}(cell, t, φ, wmean, ro, target, scale, axial === nothing ? 0 : axial[1], law, wl, porosity_law)
     end
     if wall isa Graded
         ax = axial[1]
@@ -466,7 +480,9 @@ function _local_walls(t::Tessellation{D}, v, r) where {D}
             _pore_volume(t, i, m, r) > v[i] ? (lo = m) : (hi = m)
             hi - lo < tol && break
         end
-        w[i] = (lo + hi) / 2
+        # rounded pores: the volume may jump inside the last bracket; the end closer to the target
+        w[i] = r == 0 ? (lo + hi) / 2 :
+               abs(_pore_volume(t, i, lo, r) - v[i]) <= abs(_pore_volume(t, i, hi, r) - v[i]) ? lo : hi
     end
     return w
 end

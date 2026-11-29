@@ -85,9 +85,11 @@ orifice of the wall thickness (`report.window_lengths`).
 - `select`: `:uniform` (each eligible wall with the same probability) or `:area`
   (probability proportional to the wall area, as membranes that break).
 - `open_fraction` and `window` may vary along `axis` (by default the gradient axis of a graded
-  foam): [`graded`](@ref)`(a, b)`. Each wall then opens with a probability proportional to
-  `open_fraction` at its centre, the number of windows being the sum of those over all the
-  walls, and its window gets `window` there (`report.window_centres` gives where they are).
+  foam): [`graded`](@ref)`(a, b)`. The fraction of the walls that open then follows
+  `open_fraction` along the axis (each wall that can take a window is chosen with probability
+  `open_fraction` at its centre over the fraction of walls that can take one; where that
+  exceeds 1 the opening is limited, with a warning), and each window gets `window` at its
+  centre (`report.window_centres`: their centres, in the cell).
   With a wall per pore the wall between two pores is the mean of theirs.
 - `isolated = :closed`: the fluid is the largest network of pores connected through windows
   that percolates across the cell (along some periodic direction; without periodic directions,
@@ -154,10 +156,10 @@ function _check_windows(caller, open_fraction, window, min_window, select, axis=
     vals(x) = x isa Graded ? [x(s) for s in range(0.0, 1.0; length=101)] : [x]
     all(v -> v isa Real && 0 <= v <= 1, vals(open_fraction)) || throw(ArgumentError("$caller: open_fraction must be in [0, 1]"))
     all(v -> v isa Real && 0 < v < 1, vals(window)) || throw(ArgumentError("$caller: window must be in (0, 1)"))
-    if open_fraction isa Graded || window isa Graded
-        axis isa Integer && 1 <= axis <= 3 ||
-            throw(ArgumentError("$caller: graded windows need the axis (axis = 1, 2 or 3; by default the gradient axis of a graded foam)"))
-    end
+    where = caller == "perforate" ? "windows = (axis = k,)" : "axis = k"
+    axis isa Integer && !(axis isa Bool) && 0 <= axis <= 3 || throw(ArgumentError("$caller: the axis of the windows must be 1, 2 or 3 ($where)"))
+    (open_fraction isa Graded || window isa Graded) && axis == 0 &&
+        throw(ArgumentError("$caller: graded windows need the axis ($where, k = 1, 2 or 3; by default the gradient axis of a graded foam)"))
     min_window isa Real && min_window >= 0 || throw(ArgumentError("$caller: min_window must be a number >= 0"))
     select in (:uniform, :area) || throw(ArgumentError("$caller: select must be :uniform or :area"))
     return nothing
@@ -214,12 +216,11 @@ function _choose_windows(f::Foam{3}, g, open_fraction, window, min_window, selec
     # candidate windows: centre, normal (from i to j), radius, depths into i and j; a window
     # whose end disks do not fit inside the pores is narrowed (and dropped below min_window)
     cand = []
-    pall = 0.0                                        # graded: expected number of windows
     for (i, j, k, pts, A) in faces
         c, ρ, n = _incircle(pts)
         sc = window isa Graded || open_fraction isa Graded ? spos(c) : 0.0
-        open_fraction isa Graded && (pall += open_fraction(sc))
-        w = (_wall(wv, i) + _wall(wv, j)) / 2          # the wall between the two pores
+        wi, wj = _wall(wv, i), _wall(wv, j)
+        w = (wi + wj) / 2                              # the wall between the two pores
         xj = t.seeds[j] .* L .+ k .* L
         xi = t.seeds[i] .* L
         _dot(n, xj .- xi) < 0 && (n = .-n)
@@ -227,9 +228,10 @@ function _choose_windows(f::Foam{3}, g, open_fraction, window, min_window, selec
         rw = (window isa Graded ? window(sc) : window) * (ρ - w)
         sj = k .* L
         hi = hj = Inf
-        while 2rw >= min_window && rw > 0
-            hi = depth(c, .-n, rw, i, (0.0, 0.0, 0.0), w)
-            hj = depth(c, n, rw, j, sj, w)
+        it = 0
+        while 2rw >= min_window && rw > 0 && (it += 1) <= 200
+            hi = depth(c, .-n, rw, i, (0.0, 0.0, 0.0), wi)
+            hj = depth(c, n, rw, j, sj, wj)
             isfinite(hi) && isfinite(hj) && break
             rw *= 0.85
         end
@@ -246,7 +248,8 @@ function _choose_windows(f::Foam{3}, g, open_fraction, window, min_window, selec
         ok || continue
         push!(cand, (i, j, k, c, n, rw, hi, hj, A, sc))
     end
-    nopen = open_fraction isa Graded ? round(Int, pall) : round(Int, open_fraction * length(faces))
+    open_fraction isa Graded && return faces, cand, _graded_choice(cand, length(faces), open_fraction, select, r, caller)
+    nopen = round(Int, open_fraction * length(faces))
     nopen <= length(cand) ||
         throw(ArgumentError(@sprintf("%s: only %d of the %d walls between pores can take a window of at least %.3g (open fraction up to %.3f); reduce min_window or window",
                                      caller, length(cand), length(faces), min_window, length(cand) / length(faces))))
@@ -254,13 +257,35 @@ function _choose_windows(f::Foam{3}, g, open_fraction, window, min_window, selec
     # with the areas relative to their mean so that the units do not matter); graded: times
     # the open fraction at the wall
     am = sum(c[9] for c in cand; init=0.0) / max(1, length(cand))
-    keys = if open_fraction isa Graded
-        [log(rand(r)) / ((select === :uniform ? 1.0 : c[9] / am) * open_fraction(c[10])) for c in cand]
-    else
-        select === :uniform ? rand(r, length(cand)) : [log(rand(r)) / (c[9] / am) for c in cand]
-    end
+    keys = select === :uniform ? rand(r, length(cand)) : [log(rand(r)) / (c[9] / am) for c in cand]
     chosen = cand[sortperm(keys; rev=true)[1:nopen]]
     return faces, cand, chosen
+end
+
+# graded open fraction: each eligible wall is chosen with probability open_fraction at its
+# centre divided by the fraction of eligible walls (so that the fraction of all the walls follows
+# the law), times its relative area with :area; capped at 1 (with a warning). Systematic sampling
+# in random order: exact inclusion probabilities, a total within one of their sum, and no wall
+# where open_fraction is 0.
+function _graded_choice(cand, nfaces, open_fraction, select, r, caller)
+    isempty(cand) && return eltype(cand)[]
+    e = length(cand) / nfaces
+    am = sum(c[9] for c in cand) / length(cand)
+    π = [open_fraction(c[10]) / e * (select === :uniform ? 1.0 : c[9] / am) for c in cand]
+    capped = count(>(1), π)
+    capped > 0 && @warn @sprintf("%s: %d walls would open with a probability above 1 (open_fraction above the fraction of walls that can take a window there, %.2f); the opening is limited there",
+                                 caller, capped, e)
+    π = min.(π, 1.0)
+    order = Random.randperm(r, length(cand))
+    u = rand(r)
+    chosen = eltype(cand)[]
+    acc = u
+    for k in order
+        a = floor(acc)
+        acc += π[k]
+        floor(acc) > a && push!(chosen, cand[k])
+    end
+    return chosen
 end
 
 function _window_edges!(adj, chosen)
@@ -321,7 +346,7 @@ function _window_cylinders(t, chosen, keep)
         push!(windows, Cylinder(t.cell.origin .+ base, (hi + hj) .* n, rw))
         push!(wd, 2rw)
         push!(wl, hi + hj)
-        push!(wc, t.cell.origin .+ c)
+        push!(wc, t.cell.origin .+ ntuple(d -> t.cell.periodic[d] ? mod(c[d], t.cell.size[d]) : c[d], 3))
         nw[i] += 1
         nw[j] += 1
     end

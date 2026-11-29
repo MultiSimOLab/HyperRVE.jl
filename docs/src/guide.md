@@ -404,7 +404,7 @@ face; translating the pores across the gradient (e.g. `Translate(p, (0.15, 0.35,
 each pore) or another `rng` avoids it. `open_pores` and `perforate` work on graded foams (holes along the
 gradient run between the free faces), and `foam_phases(a; h, refine)` refines the air phase.
 `porosity = graded(a, b)` grades the porosity too: each pore then gets the wall that makes its
-volume exactly the requested one (`walls = :local`, also usable with a uniform porosity), so
+volume exactly the requested one (`walls = :local`, also for homogeneous and periodic foams), so
 the diameters and the porosity of every slice are exact while the wall varies from pore to
 pore (`f.walls`; `pore_statistics` gives its range). `wall = graded(a, b)` instead grades a
 uniform wall and solves the rounding. In `open_pores` (and the `windows` of `perforate`),
